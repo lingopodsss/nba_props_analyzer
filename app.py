@@ -1,0 +1,123 @@
+import os
+from datetime import date, timedelta
+
+import requests
+import streamlit as st
+from dotenv import load_dotenv
+
+load_dotenv()
+
+st.set_page_config(
+    page_title="NBA Props Analyzer",
+    page_icon="🏀",
+    layout="wide",
+)
+
+API_BASE = "https://api.balldontlie.io/v1"
+API_KEY = os.getenv("BALLDONTLIE_API_KEY", "").strip()
+
+st.markdown("""
+<style>
+.stApp { background: #0b0b13; color: #f4f4f8; }
+section[data-testid="stSidebar"] { background: #12121e; }
+div[data-testid="stMetric"] {
+    background: #171727; border: 1px solid #292943;
+    padding: 14px; border-radius: 12px;
+}
+h1, h2, h3 { color: #f5f5ff; }
+div.stButton > button {
+    background: #00d6a0; color: #07130f; border: 0;
+    border-radius: 8px; font-weight: 700;
+}
+</style>
+""", unsafe_allow_html=True)
+
+def api_get(endpoint, params=None):
+    if not API_KEY:
+        raise RuntimeError("API key não configurada. Preencha BALLDONTLIE_API_KEY no arquivo .env.")
+    response = requests.get(
+        f"{API_BASE}/{endpoint}",
+        headers={"Authorization": API_KEY},
+        params=params or {},
+        timeout=25,
+    )
+    if response.status_code == 401:
+        raise RuntimeError("Chave inválida ou não autorizada. Confira sua API key.")
+    if response.status_code == 403:
+        raise RuntimeError("Este endpoint exige um plano com acesso pago na BALLDONTLIE.")
+    response.raise_for_status()
+    return response.json()
+
+st.title("🏀 NBA PROPS ANALYZER")
+st.caption("Painel de estatísticas e projeções • Versão inicial")
+
+if not API_KEY:
+    st.warning(
+        "Para carregar dados reais, configure uma chave gratuita da BALLDONTLIE. "
+        "Veja o passo a passo no arquivo README."
+    )
+
+today = date.today()
+col1, col2, col3 = st.columns(3)
+col1.metric("TEMPORADA", f"{today.year}-{str(today.year + 1)[-2:]}")
+col2.metric("MERCADOS INICIAIS", "PTS • REB • AST")
+col3.metric("STATUS", "Configuração inicial")
+
+st.divider()
+
+tab_games, tab_players, tab_about = st.tabs(["📅 Jogos", "👤 Buscar jogador", "ℹ️ Sobre"])
+
+with tab_games:
+    st.subheader("Calendário da NBA")
+    selected_date = st.date_input("Data dos jogos", value=today)
+    if st.button("Buscar jogos", key="games"):
+        try:
+            data = api_get("games", {"dates[]": selected_date.isoformat(), "per_page": 100})
+            games = data.get("data", [])
+            if not games:
+                st.info("Nenhum jogo encontrado para esta data.")
+            else:
+                for game in games:
+                    home = game.get("home_team", {}).get("full_name", "Mandante")
+                    away = game.get("visitor_team", {}).get("full_name", "Visitante")
+                    status = game.get("status", "Status indisponível")
+                    st.markdown(
+                        f"**{away} @ {home}**  \n"
+                        f"`{status}`"
+                    )
+                    st.divider()
+        except Exception as exc:
+            st.error(f"Não foi possível carregar os jogos: {exc}")
+
+with tab_players:
+    st.subheader("Pesquisar jogador")
+    player_name = st.text_input("Nome do jogador", placeholder="Ex.: LeBron James")
+    if st.button("Pesquisar jogador", key="players"):
+        if not player_name.strip():
+            st.warning("Digite o nome de um jogador.")
+        else:
+            try:
+                data = api_get("players", {"search": player_name.strip(), "per_page": 25})
+                players = data.get("data", [])
+                if not players:
+                    st.info("Nenhum jogador encontrado.")
+                else:
+                    for player in players:
+                        full_name = f"{player.get('first_name', '')} {player.get('last_name', '')}".strip()
+                        team = player.get("team") or {}
+                        st.write(f"**{full_name}** — {team.get('full_name', 'Time não informado')}")
+            except Exception as exc:
+                st.error(f"Não foi possível pesquisar: {exc}")
+
+with tab_about:
+    st.subheader("O que entra nas próximas versões")
+    st.markdown("""
+    - Histórico recente de pontos, rebotes e assistências.
+    - Médias dos últimos 5, 10 e 20 jogos.
+    - Projeções estatísticas com explicação dos cálculos.
+    - Comparação entre projeção e linha de referência, quando houver fonte de dados autorizada.
+    - Gráficos de consistência e desempenho.
+
+    **Nota:** esta versão inicial não recomenda apostas nem executa transações. As projeções futuras serão estimativas estatísticas, não garantias.
+    """)
+    st.caption("Dados sujeitos à disponibilidade e aos limites da API utilizada.")
